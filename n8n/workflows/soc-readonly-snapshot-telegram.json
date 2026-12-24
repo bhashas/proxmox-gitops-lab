@@ -1,0 +1,169 @@
+{
+  "name": "SOC Read-Only Snapshot -> Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -368,
+        0
+      ],
+      "id": "1680c191-7df6-4a26-9123-413e4df0ec4f",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "http://soc-snapshot-http:8080/snapshot.json",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -224,
+        0
+      ],
+      "id": "5fa174d4-4c87-4487-98f5-43f8c3574d50",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst facts = raw.facts || {};\nconst loadParts = String(facts.loadavg || '').trim().split(/\\s+/);\nconst load1m = parseFloat(loadParts[0] || '0');\nconst promList = Array.isArray(facts.prom_up) ? facts.prom_up : [];\nconst promOk = promList.includes('prometheus:1');\nconst isAlert = load1m > 2.0 || !promOk;\n\nconst store = $getWorkflowStaticData('global');\nconst COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes\nconst now = Date.now();\n\nconst wasAlert = Boolean(store.last_alert);\nconst lastSentAt = Number(store.last_sent_at || 0);\nconst elapsed = now - lastSentAt;\n\nlet shouldNotify = false;\nlet eventType = 'none';\n\nif (isAlert) {\n  if (!wasAlert || elapsed >= COOLDOWN_MS) {\n    shouldNotify = true;\n    eventType = wasAlert ? 'reminder' : 'firing';\n    store.last_sent_at = now;\n  }\n} else if (wasAlert) {\n  shouldNotify = true;\n  eventType = 'resolved';\n}\n\nstore.last_alert = isAlert;\n\nreturn [{\n  json: {\n    uptime: facts.uptime || '',\n    load_1m: load1m,\n    loadavg_raw: facts.loadavg || '',\n    prom_ok: promOk,\n    ollama_loaded: facts.ollama_loaded || '',\n    alert: isAlert,\n    event_type: eventType,\n    should_notify: shouldNotify,\n    summary: raw.summary || '',\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        0
+      ],
+      "id": "406b3cb9-e284-42d5-8e6a-cf8047f50428",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "808f2623-8d4e-460e-977d-0a13c8e915d8",
+              "leftValue": "={{ $json.should_notify }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": "",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        80,
+        0
+      ],
+      "id": "8bd4868a-5da7-4168-aa75-5fef4cadc507",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "chatId": "<TELEGRAM_CHAT_ID>",
+        "text": "=[{{ $('Code in JavaScript').item.json.event_type.toUpperCase() }}] SOC Alert (<SOC_HOST>) Load: {{ $('Code in JavaScript').item.json.loadavg_raw }} Prom OK: {{ $('Code in JavaScript').item.json.prom_ok }} Uptime: {{ $('Code in JavaScript').item.json.uptime }} {{ $('Code in JavaScript').item.json.summary }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        352,
+        -80
+      ],
+      "id": "1e93df44-440b-4801-912b-db966ba0f441",
+      "name": "Send a text message"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        368,
+        96
+      ],
+      "id": "72f96eb7-1873-412a-81d9-26010ba39f90",
+      "name": "No Operation, do nothing"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}
